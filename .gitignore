@@ -52,3 +52,4 @@ backend/dump_*.py
 backend/*.html
 scratch/
 
+public/
