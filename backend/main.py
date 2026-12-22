@@ -1199,9 +1199,15 @@ async def create_admin_coupon(body: CouponBase, current_user: dict = Depends(get
 @app.put("/api/admin/coupons/{code}")
 async def update_admin_coupon(code: str, body: CouponBase, current_user: dict = Depends(get_admin_user)):
     code_upper = code.upper()
+    new_code_upper = body.code.strip().upper()
+    if new_code_upper != code_upper:
+        duplicate = await coupons_collection.find_one({"code": new_code_upper})
+        if duplicate:
+            raise HTTPException(status_code=400, detail="Coupon code already exists")
+
     body_dict = body.dict()
     body_dict.pop("_id", None)
-    body_dict["code"] = body_dict["code"].upper()
+    body_dict["code"] = new_code_upper
     
     result = await coupons_collection.update_one(
         {"code": code_upper},

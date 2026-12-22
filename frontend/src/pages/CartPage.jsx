@@ -1,28 +1,43 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ShoppingBag, ArrowLeft, Trash2, ArrowRight, Tag, Check } from "lucide-react";
 import { useCart } from "../context/CartContext";
 import { Button } from "../components/Button";
+import { evaluateCoupon } from "../utils/couponUtils";
 
 export const CartPage = () => {
-  const { cart, cartTotal, updateQty, removeFromCart, clearCart } = useCart();
+  const {
+    cart,
+    cartTotal,
+    discountAmount,
+    finalTotal,
+    availableCoupons,
+    appliedCoupon,
+    couponError,
+    setCouponError,
+    validatingCoupon,
+    applyCoupon,
+    removeCoupon,
+    fetchAvailableCoupons,
+    updateQty,
+    removeFromCart,
+    clearCart
+  } = useCart();
   const [promoCode, setPromoCode] = useState("");
-  const [discountApplied, setDiscountApplied] = useState(false);
-  const [promoError, setPromoError] = useState("");
   const navigate = useNavigate();
 
-  const handleApplyPromo = (e) => {
+  useEffect(() => {
+    fetchAvailableCoupons();
+  }, []);
+
+  const handleApplyPromo = async (e) => {
     e.preventDefault();
-    setPromoError("");
-    if (promoCode.toUpperCase() === "GLOW10") {
-      setDiscountApplied(true);
-    } else {
-      setPromoError("Invalid code. Try GLOW10 for 10% off.");
+    if (!promoCode.trim()) return;
+    const ok = await applyCoupon(promoCode);
+    if (ok) {
+      setPromoCode("");
     }
   };
-
-  const discountAmount = discountApplied ? Math.round(cartTotal * 0.1) : 0;
-  const finalTotal = cartTotal - discountAmount;
 
   return (
     <div className="pt-24 pb-16 px-6 max-w-7xl mx-auto">
@@ -130,26 +145,63 @@ export const CartPage = () => {
                 <Tag size={16} className="text-brand-accent" /> Promo / Discount Code
               </h3>
               
-              {discountApplied ? (
+              {appliedCoupon ? (
                 <div className="p-3.5 bg-brand-green/10 border border-brand-green/20 rounded-xl text-brand-green text-xs flex items-center justify-between">
-                  <span className="flex items-center gap-1.5"><Check size={14} className="stroke-[3]" /> Code <strong>GLOW10</strong> applied</span>
-                  <button onClick={() => setDiscountApplied(false)} className="underline font-semibold hover:text-brand-dark">Remove</button>
+                  <span className="flex items-center gap-1.5"><Check size={14} className="stroke-[3]" /> Code <strong>{appliedCoupon.code}</strong> applied</span>
+                  <button onClick={removeCoupon} className="underline font-semibold hover:text-brand-dark">Remove</button>
                 </div>
               ) : (
-                <form onSubmit={handleApplyPromo} className="flex gap-2">
-                  <input
-                    type="text"
-                    value={promoCode}
-                    onChange={(e) => setPromoCode(e.target.value)}
-                    placeholder="Enter GLOW10"
-                    className="flex-grow px-4 py-2.5 bg-brand-bg/50 border border-brand-card rounded-xl text-xs uppercase focus:outline-none focus:border-brand-dark transition-colors"
-                  />
-                  <Button type="submit" variant="secondary" className="px-4 py-2.5 text-xs">
-                    Apply
-                  </Button>
-                </form>
+                <div className="space-y-3">
+                  <form onSubmit={handleApplyPromo} className="flex gap-2">
+                    <input
+                      type="text"
+                      value={promoCode}
+                      onChange={(e) => {
+                        setPromoCode(e.target.value.toUpperCase());
+                        setCouponError("");
+                      }}
+                      placeholder="Enter promo code"
+                      className="flex-grow px-4 py-2.5 bg-brand-bg/50 border border-brand-card rounded-xl text-xs uppercase focus:outline-none focus:border-brand-dark transition-colors"
+                    />
+                    <Button type="submit" disabled={validatingCoupon || !promoCode.trim()} variant="secondary" className="px-4 py-2.5 text-xs">
+                      {validatingCoupon ? "..." : "Apply"}
+                    </Button>
+                  </form>
+                  {availableCoupons.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <p className="text-[10px] uppercase tracking-wider font-bold text-brand-grey">Available Offers</p>
+                      {availableCoupons.map((c) => {
+                        const evalRes = evaluateCoupon(c, cart, cartTotal);
+                        return (
+                          <div
+                            key={c.code}
+                            onClick={() => applyCoupon(c)}
+                            className={`p-2.5 border rounded-xl cursor-pointer transition flex items-center justify-between gap-2 ${
+                              evalRes.eligible
+                                ? "bg-brand-bg/60 hover:bg-brand-card/40 border-brand-card/60"
+                                : "bg-brand-bg/30 border-brand-card/40 opacity-75"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono text-xs font-bold text-brand-dark">{c.code}</span>
+                                <span className={`text-[10px] font-semibold ${evalRes.eligible ? "text-brand-green" : "text-brand-grey"}`}>
+                                  {evalRes.headline}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-brand-grey truncate">{evalRes.subtext}</p>
+                            </div>
+                            <span className={`text-[10px] font-bold uppercase shrink-0 ${evalRes.eligible ? "text-brand-accent" : "text-brand-grey"}`}>
+                              {evalRes.eligible ? "Apply" : "Locked"}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               )}
-              {promoError && <p className="text-[10px] text-red-600 mt-1.5 font-medium">{promoError}</p>}
+              {couponError && <p className="text-[10px] text-red-600 mt-1.5 font-medium">{couponError}</p>}
             </div>
 
             {/* Price Calculations Card */}
@@ -161,9 +213,9 @@ export const CartPage = () => {
                   <span>Bag Subtotal</span>
                   <span className="font-semibold text-brand-dark">₹{cartTotal}</span>
                 </div>
-                {discountApplied && (
+                {discountAmount > 0 && (
                   <div className="flex justify-between text-brand-green">
-                    <span>Promo Discount (10%)</span>
+                    <span>Promo Discount ({appliedCoupon?.code})</span>
                     <span>- ₹{discountAmount}</span>
                   </div>
                 )}

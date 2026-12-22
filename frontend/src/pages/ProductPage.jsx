@@ -156,10 +156,10 @@ export const ProductPage = () => {
           <div className="py-4 border-y border-brand-card/50">
             <div className="flex items-baseline gap-3">
               <span className="text-2xl md:text-3xl font-bold text-brand-dark">₹{product.price}</span>
-              {product.originalPrice && (
+              {Number(product.originalPrice) > Number(product.price) && (
                 <span className="text-base text-brand-grey line-through">₹{product.originalPrice}</span>
               )}
-              {product.savings && (
+              {Number(product.originalPrice) > Number(product.price) && Number(product.savings) > 0 && (
                 <span className="text-xs font-bold text-brand-green bg-brand-green/10 px-2 py-0.5 rounded">
                   Save ₹{product.savings}
                 </span>

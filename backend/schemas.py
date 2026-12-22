@@ -211,11 +211,12 @@ class ContactResponse(ContactCreate):
 class CouponBase(BaseModel):
     code: str
     discount_type: str  # "percent", "fixed", "buy_x_get_y"
-    value: float  # e.g., 10.0 for 10% off or 100.0 for ₹100 off
+    value: float = 0.0  # e.g., 10.0 for 10% off or 100.0 for ₹100 off
     min_purchase: Optional[float] = 0.0
     buy_qty: Optional[int] = 0
     get_qty: Optional[int] = 0
-    target_product_id: Optional[str] = None # For Buy X Get Y
+    target_product_id: Optional[str] = None # Legacy single target product for Buy X Get Y
+    eligible_product_ids: Optional[List[str]] = [] # Multi-product selection for Buy X Get Y
     description: str
     is_active: bool = True
 

@@ -6,9 +6,28 @@ import { API_URL } from "../config";
 import { Button } from "../components/Button";
 import { CheckoutStepper } from "../components/CheckoutStepper";
 import { CreditCard, Truck, ChevronRight, MapPin, ClipboardList, ShieldAlert, ShieldCheck } from "lucide-react";
+import { getCouponBadgeText } from "../utils/couponUtils";
 
 export const CheckoutPage = () => {
-  const { cart, cartTotal, clearCart } = useCart();
+  const {
+    cart,
+    cartTotal,
+    clearCart,
+    discountAmount,
+    finalTotal: grandTotal,
+    availableCoupons,
+    appliedCoupon,
+    couponError,
+    setCouponError,
+    validatingCoupon,
+    applyCoupon,
+    removeCoupon,
+    fetchAvailableCoupons
+  } = useCart();
+
+  useEffect(() => {
+    fetchAvailableCoupons();
+  }, []);
   const { isLoggedIn, user, login } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -45,11 +64,7 @@ export const CheckoutPage = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Promo Coupons States
-  const [couponCode, setCouponCode] = useState("");
-  const [appliedCoupon, setAppliedCoupon] = useState(null);
-  const [couponError, setCouponError] = useState("");
-  const [validatingCoupon, setValidatingCoupon] = useState(false);
-  const [availableCoupons, setAvailableCoupons] = useState([]);
+  const [couponCode, setCouponCode] = useState(appliedCoupon?.code || "");
   const [showAvailable, setShowAvailable] = useState(false);
 
   // Saved Addresses State
@@ -88,20 +103,7 @@ export const CheckoutPage = () => {
     setPincode(addr.pincode || "");
   };
 
-  useEffect(() => {
-    const fetchCoupons = async () => {
-      try {
-        const res = await fetch(`${API_URL}/api/coupons`);
-        if (res.ok) {
-          const data = await res.json();
-          setAvailableCoupons(data);
-        }
-      } catch (err) {
-        console.warn("Failed to load coupons list:", err.message);
-      }
-    };
-    fetchCoupons();
-  }, []);
+  // Coupon list is fetched and managed in CartContext
 
   useEffect(() => {
     const fetchSettings = async () => {
@@ -125,104 +127,16 @@ export const CheckoutPage = () => {
 
   const handleSelectAndApplyCoupon = async (c) => {
     setCouponCode(c.code);
-    setValidatingCoupon(true);
-    setCouponError("");
-    try {
-      // Check minimum purchase requirements immediately
-      if (c.min_purchase && cartTotal < c.min_purchase) {
-        throw new Error(`Minimum spend of ₹${c.min_purchase} required for this coupon.`);
-      }
-
-      // Check buy X get Y requirements
-      if (c.discount_type === "buy_x_get_y") {
-        const targetItem = cart.find(item => item.id === c.target_product_id);
-        const reqQty = (c.buy_qty || 1) + (c.get_qty || 1);
-        if (!targetItem || targetItem.quantity < reqQty) {
-          const prodName = targetItem?.name || c.target_product_id;
-          throw new Error(`Add at least ${reqQty} items of '${prodName}' to qualify.`);
-        }
-      }
-
-      setAppliedCoupon(c);
-      setCouponError("");
+    const ok = await applyCoupon(c);
+    if (ok) {
       setShowAvailable(false);
-    } catch (err) {
-      setAppliedCoupon(null);
-      setCouponError(err.message);
-    } finally {
-      setValidatingCoupon(false);
     }
   };
-
-  // Calculate discount amount dynamically
-  const calculateDiscount = () => {
-    if (!appliedCoupon) return 0;
-    
-    // Check minimum spend
-    if (appliedCoupon.min_purchase && cartTotal < appliedCoupon.min_purchase) {
-      return 0; // Don't apply if min spend not met
-    }
-
-    if (appliedCoupon.discount_type === "percent") {
-      return Math.round((cartTotal * appliedCoupon.value) / 100);
-    } else if (appliedCoupon.discount_type === "fixed") {
-      return Math.min(appliedCoupon.value, cartTotal);
-    } else if (appliedCoupon.discount_type === "buy_x_get_y") {
-      // Find matching item in cart
-      const targetItem = cart.find(item => item.id === appliedCoupon.target_product_id);
-      if (!targetItem) return 0;
-      
-      const buyQty = appliedCoupon.buy_qty || 1;
-      const getQty = appliedCoupon.get_qty || 1;
-      
-      // Calculate sets (Buy X get Y free)
-      const sets = Math.floor(targetItem.quantity / (buyQty + getQty));
-      const freeItemCount = sets * getQty;
-      
-      return Math.round(freeItemCount * targetItem.price);
-    }
-    return 0;
-  };
-
-  const discountAmount = calculateDiscount();
-  const grandTotal = Math.max(0, cartTotal - discountAmount);
 
   const handleApplyCoupon = async (e) => {
     e.preventDefault();
     if (!couponCode) return;
-    setValidatingCoupon(true);
-    setCouponError("");
-    try {
-      const res = await fetch(`${API_URL}/api/coupons/${couponCode.toUpperCase()}`);
-      if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Invalid coupon code");
-      }
-      const data = await res.json();
-      
-      // Check minimum purchase requirements immediately
-      if (data.min_purchase && cartTotal < data.min_purchase) {
-        throw new Error(`Minimum spend of ₹${data.min_purchase} required for this coupon.`);
-      }
-
-      // Check buy X get Y requirements
-      if (data.discount_type === "buy_x_get_y") {
-        const targetItem = cart.find(item => item.id === data.target_product_id);
-        const reqQty = (data.buy_qty || 1) + (data.get_qty || 1);
-        if (!targetItem || targetItem.quantity < reqQty) {
-          const prodName = targetItem?.name || data.target_product_id;
-          throw new Error(`Add at least ${reqQty} items of '${prodName}' to qualify.`);
-        }
-      }
-
-      setAppliedCoupon(data);
-      setCouponError("");
-    } catch (err) {
-      setAppliedCoupon(null);
-      setCouponError(err.message);
-    } finally {
-      setValidatingCoupon(false);
-    }
+    await applyCoupon(couponCode);
   };
 
   const handleShippingSubmit = (e) => {
@@ -845,7 +759,7 @@ export const CheckoutPage = () => {
                 </div>
                 <button
                   onClick={() => {
-                    setAppliedCoupon(null);
+                    removeCoupon();
                     setCouponCode("");
                   }}
                   className="text-[9px] font-bold uppercase text-[#c24b4b] hover:underline"
@@ -897,7 +811,7 @@ export const CheckoutPage = () => {
                         <div className="flex justify-between items-center">
                           <span className="text-[11px] font-bold text-brand-dark tracking-wider">{c.code}</span>
                           <span className="text-[9px] font-bold text-brand-green uppercase">
-                            {c.discount_type === "percent" ? `${c.value}% Off` : `Fixed ₹${c.value} Off`}
+                            {getCouponBadgeText(c)}
                           </span>
                         </div>
                         <p className="text-[9px] text-brand-grey leading-tight">{c.description}</p>

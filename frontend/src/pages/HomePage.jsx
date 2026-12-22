@@ -317,7 +317,9 @@ export const HomePage = () => {
             <div className="flex flex-wrap gap-4 items-center pt-2">
               <div className="flex items-baseline gap-2">
                 <span className="text-2xl font-bold text-white">₹{combo.price}</span>
-                <span className="text-xs text-white/50 line-through">₹{combo.originalPrice}</span>
+                {Number(combo.originalPrice) > Number(combo.price) && (
+                  <span className="text-xs text-white/50 line-through">₹{combo.originalPrice}</span>
+                )}
               </div>
               <Link to="/product/combo">
                 <Button variant="primary" className="bg-brand-accent hover:bg-[#c25a20] text-xs py-3.5 px-8 uppercase tracking-widest">

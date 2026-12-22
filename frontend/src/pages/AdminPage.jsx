@@ -7,6 +7,7 @@ import {
   Mail, Send, ChevronDown, ChevronUp, ShoppingCart, CalendarDays, ChevronLeft
 } from "lucide-react";
 import { API_URL } from "../config";
+import { useCart } from "../context/CartContext";
 import { Button } from "../components/Button";
 import { useSearchParams } from "react-router-dom";
 import { OurStoryPage } from "./OurStoryPage";
@@ -16,6 +17,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
 export const AdminPage = () => {
+  const { fetchAvailableCoupons } = useCart();
   // Authentication Gate State
   const [isAuthenticated, setIsAuthenticated] = useState(() => {
     return !!sessionStorage.getItem("luscent_admin_token");
@@ -81,6 +83,7 @@ export const AdminPage = () => {
   const [couponBuyQty, setCouponBuyQty] = useState("");
   const [couponGetQty, setCouponGetQty] = useState("");
   const [couponTargetProduct, setCouponTargetProduct] = useState("");
+  const [couponEligibleProducts, setCouponEligibleProducts] = useState([]);
   const [couponDescription, setCouponDescription] = useState("");
   const [couponIsActive, setCouponIsActive] = useState(true);
 
@@ -711,6 +714,12 @@ export const AdminPage = () => {
     setCouponBuyQty(c.buy_qty || "");
     setCouponGetQty(c.get_qty || "");
     setCouponTargetProduct(c.target_product_id || "");
+    const existingEligible = Array.isArray(c.eligible_product_ids) && c.eligible_product_ids.length > 0
+      ? c.eligible_product_ids.map(String)
+      : c.target_product_id
+        ? [String(c.target_product_id)]
+        : [];
+    setCouponEligibleProducts(existingEligible);
     setCouponDescription(c.description);
     setCouponIsActive(c.is_active);
     setShowCouponModal(true);
@@ -725,6 +734,7 @@ export const AdminPage = () => {
     setCouponBuyQty("");
     setCouponGetQty("");
     setCouponTargetProduct("");
+    setCouponEligibleProducts([]);
     setCouponDescription("");
     setCouponIsActive(true);
     setShowCouponModal(true);
@@ -738,6 +748,7 @@ export const AdminPage = () => {
       });
       if (res.ok) {
         fetchDashboardData();
+        fetchAvailableCoupons();
       } else {
         alert("Failed to delete coupon");
       }
@@ -748,14 +759,16 @@ export const AdminPage = () => {
 
   const handleCouponSubmit = async (e) => {
     e.preventDefault();
+    const resolvedEligible = couponType === "buy_x_get_y" ? couponEligibleProducts : [];
     const couponPayload = {
       code: couponCode.toUpperCase(),
       discount_type: couponType,
-      value: parseFloat(couponValue),
+      value: couponValue ? parseFloat(couponValue) : 0.0,
       min_purchase: couponMinPurchase ? parseFloat(couponMinPurchase) : 0.0,
       buy_qty: couponBuyQty ? parseInt(couponBuyQty) : 0,
       get_qty: couponGetQty ? parseInt(couponGetQty) : 0,
-      target_product_id: couponTargetProduct || null,
+      target_product_id: resolvedEligible.length === 1 ? resolvedEligible[0] : null,
+      eligible_product_ids: resolvedEligible,
       description: couponDescription,
       is_active: couponIsActive
     };
@@ -763,7 +776,7 @@ export const AdminPage = () => {
     try {
       let res;
       if (editingCoupon) {
-        res = await fetchAuth(`${API_URL}/api/admin/coupons/${editingCoupon.code}`, {
+        res = await fetchAuth(`${API_URL}/api/admin/coupons/${encodeURIComponent(editingCoupon.code)}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(couponPayload)
@@ -777,8 +790,12 @@ export const AdminPage = () => {
       }
 
       if (res.ok) {
+        if (editingCoupon) {
+          setCouponsList(prev => prev.map(item => item.code === editingCoupon.code ? { ...item, ...couponPayload } : item));
+        }
         setShowCouponModal(false);
         fetchDashboardData();
+        fetchAvailableCoupons();
       } else {
         const data = await res.json();
         alert(data.detail || "Failed to save coupon");
@@ -838,8 +855,8 @@ export const AdminPage = () => {
       name: prodName,
       price: parseFloat(prodPrice),
       rating: editingProduct ? editingProduct.rating : 5.0,
-      originalPrice: prodOriginalPrice ? parseFloat(prodOriginalPrice) : null,
-      savings: (prodOriginalPrice && prodPrice) ? (parseFloat(prodOriginalPrice) - parseFloat(prodPrice)) : null,
+      originalPrice: prodOriginalPrice && parseFloat(prodOriginalPrice) > parseFloat(prodPrice) ? parseFloat(prodOriginalPrice) : null,
+      savings: (prodOriginalPrice && prodPrice && parseFloat(prodOriginalPrice) > parseFloat(prodPrice)) ? (parseFloat(prodOriginalPrice) - parseFloat(prodPrice)) : null,
       netVolume: prodNetVolume,
       subtitle: prodSubtitle,
       description: prodDescription || null,
@@ -1883,7 +1900,7 @@ export const AdminPage = () => {
                           <p className="text-[10px] text-brand-grey uppercase tracking-wider font-semibold mt-0.5">{p.netVolume}</p>
                           <div className="flex items-center gap-2 mt-2">
                             <span className="text-xs font-bold text-brand-dark">₹{p.price}</span>
-                            {p.originalPrice && <span className="text-[10px] text-brand-grey line-through">₹{p.originalPrice}</span>}
+                            {Number(p.originalPrice) > Number(p.price) && <span className="text-[10px] text-brand-grey line-through">₹{p.originalPrice}</span>}
                           </div>
                         </div>
                         <div className="flex flex-col gap-2 justify-center">
@@ -1999,7 +2016,22 @@ export const AdminPage = () => {
                             <td className="py-3.5 px-4 font-bold tracking-wider text-brand-accent">{c.code}</td>
                             <td className="py-3.5 px-4 uppercase text-[10px] text-brand-grey">{c.discount_type}</td>
                             <td className="py-3.5 px-4 font-semibold">
-                              {c.discount_type === "percent" ? `${c.value}%` : `₹${c.value}`}
+                              {c.discount_type === "percent"
+                                ? `${c.value}%`
+                                : c.discount_type === "buy_x_get_y"
+                                  ? (
+                                    <div>
+                                      <span>Buy {c.buy_qty || 1} Get {c.get_qty || 1}</span>
+                                      <span className="block text-[10px] font-normal text-brand-grey">
+                                        {Array.isArray(c.eligible_product_ids) && c.eligible_product_ids.length > 0
+                                          ? `${c.eligible_product_ids.length} selected product(s)`
+                                          : c.target_product_id
+                                            ? "1 selected product"
+                                            : "All products"}
+                                      </span>
+                                    </div>
+                                  )
+                                  : `₹${c.value}`}
                             </td>
                             <td className="py-3.5 px-4 text-brand-grey">₹{c.min_purchase}</td>
                             <td className="py-3.5 px-4 text-brand-grey max-w-[200px] truncate">{c.description}</td>
@@ -2950,9 +2982,9 @@ export const AdminPage = () => {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-[32px] border border-brand-card/40 shadow-2xl max-w-lg w-full max-h-[85vh] overflow-hidden flex flex-col"
+              className="bg-white rounded-[28px] border border-brand-card/40 shadow-2xl max-w-lg w-full max-h-[90vh] overflow-hidden flex flex-col"
             >
-              <div className="flex justify-between items-center border-b border-brand-card/40 p-6 md:p-8 pb-4 flex-shrink-0">
+              <div className="flex justify-between items-center border-b border-brand-card/40 px-6 py-4 flex-shrink-0">
                 <h3 className="font-serif text-xl font-semibold text-brand-dark">
                   {editingProduct ? "Edit Product" : "Add New Product"}
                 </h3>
@@ -3290,9 +3322,9 @@ export const AdminPage = () => {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-[32px] border border-brand-card/40 shadow-2xl max-w-lg w-full max-h-[85vh] overflow-hidden flex flex-col"
+              className="bg-white rounded-[28px] border border-brand-card/40 shadow-2xl max-w-lg w-full max-h-[90vh] overflow-hidden flex flex-col"
             >
-              <div className="flex justify-between items-center border-b border-brand-card/40 p-6 md:p-8 pb-4 flex-shrink-0">
+              <div className="flex justify-between items-center border-b border-brand-card/40 px-6 py-4 flex-shrink-0">
                 <h3 className="font-serif text-xl font-semibold text-brand-dark">
                   {editingCoupon ? `Edit Coupon: ${editingCoupon.code}` : "Create New Coupon"}
                 </h3>
@@ -3301,14 +3333,13 @@ export const AdminPage = () => {
                 </button>
               </div>
 
-              <form onSubmit={handleCouponSubmit} className="flex-1 overflow-y-auto custom-scrollbar p-6 md:p-8 pt-4 space-y-6 flex flex-col text-left">
-                <div className="flex-grow space-y-4">
+              <form id="coupon-modal-form" onSubmit={handleCouponSubmit} className="flex-1 flex flex-col min-h-0 overflow-hidden text-left">
+                <div className="flex-1 overflow-y-auto custom-scrollbar p-6 md:p-8 pt-4 space-y-4">
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label className="font-semibold block mb-1 text-xs">Coupon Code (Uppercase)</label>
                       <input
                         type="text"
-                        disabled={!!editingCoupon}
                         value={couponCode}
                         onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
                         placeholder="e.g. GLOW50"
@@ -3340,8 +3371,8 @@ export const AdminPage = () => {
                         step="0.01"
                         value={couponValue}
                         onChange={(e) => setCouponValue(e.target.value)}
-                        placeholder={couponType === "percent" ? "e.g. 15" : "e.g. 200"}
-                        required
+                        placeholder={couponType === "percent" ? "e.g. 15" : couponType === "buy_x_get_y" ? "Optional (auto-calculated)" : "e.g. 200"}
+                        required={couponType !== "buy_x_get_y"}
                         className="w-full p-2.5 bg-brand-bg/50 border border-brand-card rounded-xl focus:outline-none focus:border-brand-dark focus:bg-white text-xs"
                       />
                     </div>
@@ -3359,21 +3390,64 @@ export const AdminPage = () => {
 
                   {couponType === "buy_x_get_y" && (
                     <div className="p-4 bg-brand-bg rounded-2xl border border-brand-card space-y-4">
-                      <h4 className="text-[10px] uppercase font-bold tracking-wider text-brand-grey">Buy X Get Y Configuration</h4>
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-[10px] uppercase font-bold tracking-wider text-brand-grey">Buy X Get Y Configuration</h4>
+                        <span className="text-[10px] font-semibold text-brand-green bg-brand-green/10 px-2 py-0.5 rounded-full">
+                          Higher price charged • Lower price FREE
+                        </span>
+                      </div>
                       
-                      <div>
-                        <label className="font-semibold block mb-1 text-[11px]">Target Product</label>
-                        <select
-                          value={couponTargetProduct}
-                          onChange={(e) => setCouponTargetProduct(e.target.value)}
-                          required
-                          className="w-full p-2 bg-white border border-brand-card rounded-lg focus:outline-none text-xs"
-                        >
-                          <option value="">-- Select Product --</option>
-                          {productsList.map(p => (
-                            <option key={p.id} value={p.id}>{p.name}</option>
-                          ))}
-                        </select>
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <label className="font-semibold text-[11px]">Eligible Products</label>
+                          <button
+                            type="button"
+                            onClick={() => setCouponEligibleProducts([])}
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border transition ${
+                              couponEligibleProducts.length === 0
+                                ? "bg-brand-dark text-white border-brand-dark"
+                                : "bg-white text-brand-grey border-brand-card hover:text-brand-dark"
+                            }`}
+                          >
+                            All Products (Any in Cart)
+                          </button>
+                        </div>
+                        <div className="max-h-40 overflow-y-auto bg-white border border-brand-card rounded-xl p-2 space-y-1.5">
+                          {productsList.map((p) => {
+                            const pid = String(p.id);
+                            const checked = couponEligibleProducts.includes(pid);
+                            return (
+                              <label
+                                key={pid}
+                                className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg cursor-pointer text-xs transition ${
+                                  checked ? "bg-brand-accent/10 text-brand-dark font-medium" : "hover:bg-brand-bg/60 text-brand-grey"
+                                }`}
+                              >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      if (e.target.checked) {
+                                        setCouponEligibleProducts((prev) => prev.includes(pid) ? prev : [...prev, pid]);
+                                      } else {
+                                        setCouponEligibleProducts((prev) => prev.filter((id) => id !== pid));
+                                      }
+                                    }}
+                                    className="rounded text-brand-dark focus:ring-brand-dark"
+                                  />
+                                  <span className="truncate">{p.name}</span>
+                                </span>
+                                <span className="text-[11px] font-semibold text-brand-dark shrink-0 ml-2">₹{p.price}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        <p className="text-[10px] text-brand-grey leading-snug">
+                          {couponEligibleProducts.length === 0
+                            ? "Applies to ALL products in cart. Customer pays the higher-priced item and gets the lower-priced item free."
+                            : `Applies to ${couponEligibleProducts.length} selected product(s). Customer pays the higher-priced item and gets the lower-priced item free.`}
+                        </p>
                       </div>
 
                       <div className="grid grid-cols-2 gap-4">
@@ -3429,7 +3503,7 @@ export const AdminPage = () => {
                   </div>
                 </div>
 
-                <div className="pt-6 border-t border-brand-card/40 flex justify-end gap-3 flex-shrink-0">
+                <div className="px-6 md:px-8 py-4 border-t border-brand-card/40 flex justify-end gap-3 flex-shrink-0 bg-white">
                   <Button type="button" onClick={() => setShowCouponModal(false)} variant="outline" className="py-2 px-4 border border-brand-dark/20 text-brand-dark hover:bg-brand-bg text-xs">
                     Cancel
                   </Button>

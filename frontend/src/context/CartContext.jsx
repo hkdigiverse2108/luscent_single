@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useReducer, useEffect, useState } from "react";
+import React, { createContext, useContext, useReducer, useEffect, useState, useMemo } from "react";
 import { API_URL } from "../config";
+import { evaluateCoupon } from "../utils/couponUtils";
 
 const CartContext = createContext(null);
 
@@ -72,12 +73,49 @@ const getInitialCartState = () => {
   }
 };
 
+const getInitialAppliedCoupon = () => {
+  try {
+    const saved = localStorage.getItem("luscent_applied_coupon");
+    return saved ? JSON.parse(saved) : null;
+  } catch {
+    return null;
+  }
+};
+
 export const CartProvider = ({ children }) => {
   const [state, dispatch] = useReducer(cartReducer, null, getInitialCartState);
+  const [availableCoupons, setAvailableCoupons] = useState([]);
+  const [appliedCoupon, setAppliedCoupon] = useState(getInitialAppliedCoupon);
+  const [couponError, setCouponError] = useState("");
+  const [validatingCoupon, setValidatingCoupon] = useState(false);
 
   useEffect(() => {
     localStorage.setItem("luscent_cart", JSON.stringify(state));
   }, [state]);
+
+  useEffect(() => {
+    if (appliedCoupon) {
+      localStorage.setItem("luscent_applied_coupon", JSON.stringify(appliedCoupon));
+    } else {
+      localStorage.removeItem("luscent_applied_coupon");
+    }
+  }, [appliedCoupon]);
+
+  const fetchAvailableCoupons = async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/coupons`, { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        setAvailableCoupons(Array.isArray(data) ? data : []);
+      }
+    } catch {
+      // ignore background fetch error
+    }
+  };
+
+  useEffect(() => {
+    fetchAvailableCoupons();
+  }, []);
 
   const [toast, setToast] = useState(null);
 
@@ -118,11 +156,67 @@ export const CartProvider = ({ children }) => {
 
   const clearCart = () => {
     dispatch({ type: "CLEAR_CART" });
+    setAppliedCoupon(null);
+    setCouponError("");
   };
 
   const cartCount = state.items.reduce((acc, item) => acc + item.quantity, 0);
   
   const cartTotal = state.items.reduce((acc, item) => acc + item.price * item.quantity, 0);
+
+  // Re-evaluate applied coupon whenever cart changes
+  const appliedEval = useMemo(
+    () => evaluateCoupon(appliedCoupon, state.items, cartTotal),
+    [appliedCoupon, state.items, cartTotal]
+  );
+
+  useEffect(() => {
+    if (appliedCoupon && !appliedEval.eligible) {
+      setAppliedCoupon(null);
+    }
+  }, [appliedCoupon, appliedEval.eligible]);
+
+  const discountAmount = appliedEval.eligible ? appliedEval.discount : 0;
+  const finalTotal = Math.max(0, cartTotal - discountAmount);
+
+  const applyCoupon = async (codeOrCoupon) => {
+    setValidatingCoupon(true);
+    setCouponError("");
+    try {
+      let couponObj = null;
+      if (typeof codeOrCoupon === "string") {
+        const cleanCode = codeOrCoupon.trim().toUpperCase();
+        if (!cleanCode) return false;
+        const res = await fetch(`${API_URL}/api/coupons/${encodeURIComponent(cleanCode)}`);
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || "Invalid coupon code");
+        }
+        couponObj = await res.json();
+      } else {
+        couponObj = codeOrCoupon;
+      }
+
+      const evaluation = evaluateCoupon(couponObj, state.items, cartTotal);
+      if (!evaluation.eligible) {
+        throw new Error(evaluation.reason || "Coupon conditions are not met.");
+      }
+
+      setAppliedCoupon(couponObj);
+      setCouponError("");
+      return true;
+    } catch (err) {
+      setCouponError(err.message || "Could not apply coupon.");
+      return false;
+    } finally {
+      setValidatingCoupon(false);
+    }
+  };
+
+  const removeCoupon = () => {
+    setAppliedCoupon(null);
+    setCouponError("");
+  };
 
   return (
     <CartContext.Provider
@@ -130,6 +224,16 @@ export const CartProvider = ({ children }) => {
         cart: state.items,
         cartCount,
         cartTotal,
+        discountAmount,
+        finalTotal,
+        availableCoupons,
+        appliedCoupon,
+        couponError,
+        setCouponError,
+        validatingCoupon,
+        applyCoupon,
+        removeCoupon,
+        fetchAvailableCoupons,
         addToCart,
         removeFromCart,
         updateQty,

@@ -75,13 +75,13 @@ export const ProductCard = ({ product }) => {
               <span className="text-lg font-semibold text-brand-dark">
                 ₹{product.price}
               </span>
-              {product.originalPrice && (
+              {Number(product.originalPrice) > Number(product.price) && (
                 <span className="text-xs text-brand-grey line-through">
                   ₹{product.originalPrice}
                 </span>
               )}
             </div>
-            {product.savings && (
+            {Number(product.originalPrice) > Number(product.price) && Number(product.savings) > 0 && (
               <span className="text-[10px] font-semibold text-brand-green">
                 Save ₹{product.savings}
               </span>
